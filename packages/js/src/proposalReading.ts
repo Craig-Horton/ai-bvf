@@ -42,6 +42,9 @@ export interface ProposalFinding {
 
 const HUMAN = '(?:human|person|people|staff|manager|adviser|advisor|clinician|underwriter|agent|employee)';
 const CHECK = '(?:review|reviews|reviewing|oversight|supervision|approval|approvals|sign[- ]off|checks?|checking|intervention|involvement|input)';
+const FIGURE = '(?:figures?|numbers?|savings?|returns?|business case|cost case|costs?|estimates?|roi|payback|benefits?)';
+const CHECKED = '(?:checked|reviewed|verified|validated|audited|confirmed|signed off)';
+const SIGN_OFF = '(?:sign[- ]?off|review|check|validation|verification)';
 
 /**
  * Each pattern is anchored on word boundaries and uses single optional
@@ -58,6 +61,20 @@ export const PROPOSAL_RULES: ProposalRule[] = [
     rule: 'return_untested', question: 'financial_return',
     says: 'the cost and return have not been worked out',
     pattern: /\b(?:no|without a|without any) (?:business case|cost estimate|budget)\b|\b(?:roi|return|payback|savings?|costs?|benefits?) (?:is|are|remains?|still )?(?: ?(?:unknown|unclear|unproven|untested|uncertain|not yet known|not known|to be confirmed|tbc))\b|\b(?:have|has)(?: not|n't) (?:yet )?(?:costed|priced|measured|quantified|worked out the)\b|\bnot (?:yet )?(?:costed|quantified)\b|\b(?:do not|don't|does not|doesn't) (?:yet )?know (?:what|how much) it (?:will )?(?:costs?|saves?|returns?)\b/i,
+  },
+  {
+    // A figure can be written down and still be nobody's checked figure. The
+    // subject is always finance or the figure itself, so "finance has checked
+    // the saving" and "the cost case is checked by finance" do not match.
+    rule: 'return_unchecked', question: 'financial_return',
+    says: 'the figures have not been checked',
+    pattern: new RegExp([
+      `\\b(?:finance|the cfo|the (?:financial )?controllers?)(?: team| department| function)? (?:(?:has|have) (?:yet to|not yet|not|still to)|(?:has|have)n['’]t(?: yet)?) (?:check(?:ed)?|review(?:ed)?|verif(?:y|ied)|validated?|audit(?:ed)?|confirm(?:ed)?|sign(?:ed)? (?:it |them |this |these |that )?off)\\b`,
+      `\\b(?:${FIGURE}) (?:has|have|is|are|was|were|remains?) (?:(?:not (?:yet )?(?:been )?|yet to be |still to be )(?:${CHECKED})|un(?:checked|verified|audited|confirmed|validated))\\b`,
+      `\\bunaudited\\b|\\b(?:unverified|unchecked|unvalidated) (?:${FIGURE}|results?|claims?)\\b`,
+      `\\b(?:finance|cfo|controller)(?:['’]s)? (?:${SIGN_OFF}) (?:is |remains |is still |still )?(?:pending|outstanding|awaited|to come|not yet (?:given|done|complete|completed))\\b`,
+      `\\b(?:pending|awaiting|subject to|waiting (?:on|for)) (?:a |the )?(?:finance|cfo|controller)(?:['’]s)? (?:${SIGN_OFF})\\b`,
+    ].join('|'), 'i'),
   },
   {
     rule: 'no_named_result', question: 'strategic_alignment',

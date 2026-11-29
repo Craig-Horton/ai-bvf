@@ -41,6 +41,25 @@ test('an agent that quotes its evidence gets a verdict that says who answered', 
   assert.deepEqual((verdict.audit.inputs_used as any).evidence_sources.financial_return, [QUOTES.financial_return.source]);
 });
 
+test('a quote that says finance has yet to check the figures does not carry a go-ahead', () => {
+  // From the live test of 25 November 2026: this quote reached Accelerate.
+  const unchecked = { quote: 'The pilot cost 180,000 euros to run and saved 410,000 euros a year in support hours. Finance has yet to check these figures.', source: 'Pilot report, 20 November 2026' };
+  const work = { quote: 'New workflow, team roles, override rights and team measures are designed.', source: 'Process design, 10 November 2026' };
+  const risk = { quote: 'A named supervisor approves every refund and can stop the agent.', source: 'Control design, 11 November 2026' };
+  const best = { financial_return: 'c', governance_risk: 'd', strategic_alignment: 'c', change_enablement: 'c', work_architecture: 'd' } as const;
+  const checked = assessInitiative({ ...base, answers: best, evidence: { ...QUOTES, governance_risk: risk, work_architecture: work } });
+  assert.equal(checked.verdict?.classification, 'Accelerate', 'the same case with a checked figure goes ahead');
+  const result = assessInitiative({ ...base, answers: best, evidence: { ...QUOTES, governance_risk: risk, work_architecture: work, financial_return: unchecked } });
+  assert.equal(result.status, 'verdict');
+  const verdict = result.verdict!;
+  assert.equal(verdict.classification, 'Fix');
+  assert.equal(verdict.reason, 'The evidence contradicts an answer the go-ahead rests on.');
+  assert.deepEqual(verdict.contradictions.map((item) => [item.id, item.rule, item.proposal_words, item.found_in]),
+    [['financial_return', 'return_unchecked', 'Finance has yet to check', 'evidence']]);
+  assert.ok(verdict.audit.rules_fired.includes('evidence_read:return_unchecked'));
+  assert.ok(verdict.audit.rules_fired.includes('cap:Fix(contradiction)'));
+});
+
 test('the same answers give the same verdict whoever answered', () => {
   const byOwner = assessInitiative({ proposal: PROPOSAL, confirmed: true, answers: ANSWERS });
   const byAgent = assessInitiative({ ...base, answers: ANSWERS, evidence: QUOTES });
