@@ -51,6 +51,7 @@ test('each published rule fires on its own wording and on nothing neutral', () =
   const cases: Record<string, string[]> = {
     no_human_check: ['runs without human review', 'there is no human in the loop', 'nobody checks its output', 'it runs unsupervised', 'a fully autonomous agent', 'with no oversight'],
     return_untested: ['there is no business case yet', 'the ROI is unclear', 'we have not costed it', "we don't know what it costs"],
+    controls_untested: ['the controls have not yet been tested', 'the limits are untested', 'the override has yet to be tested', 'testing of the controls is still to come', 'it runs on untested safeguards', 'the agent has not been trialled'],
     return_unchecked: ['finance has yet to check these figures', 'finance has not yet checked the saving', 'the figures have not been reviewed by finance', 'the saving is unaudited', 'finance sign-off is pending', 'the return is not yet verified'],
     no_named_result: ['we have no clear target', 'we will see what happens', 'because competitors are doing it', 'not sure what it will improve'],
     no_owner_or_time: ['there is no owner', 'nobody owns it', 'the team does it in their spare time', 'on top of their day job'],
@@ -90,6 +91,30 @@ test('a figure nobody has checked holds a best-answer verdict at Fix', () => {
   assert.equal(v.classification, 'Fix');
   assert.deepEqual(v.contradictions.map((c) => [c.id, c.rule, c.proposal_words]), [['financial_return', 'return_unchecked', 'Finance has yet to check']]);
   assert.match(v.first_step, /Your proposal says "Finance has yet to check"/);
+});
+
+test('untested controls count only against the answer that says they are tested', () => {
+  const proposal = 'Agents draft consumer loan decisions and an underwriter approves each one. The controls have not yet been tested.';
+  const best = verdictFor(proposal);
+  assert.equal(best.classification, 'Fix');
+  assert.deepEqual(best.contradictions.map((c) => [c.id, c.rule, c.proposal_words]), [['governance_risk', 'controls_untested', 'controls have not yet been tested']]);
+  assert.match(best.first_step, /Your proposal says "controls have not yet been tested"/);
+  assert.equal(best.scores_supplied.governance_risk, 15, 'a contradiction never changes a score');
+  // The next answer down names an owner and claims no test, so the same words agree with it.
+  const owned = verdictFor(proposal, { ...ALL_D, governance_risk: 'c' });
+  assert.deepEqual(owned.contradictions, []);
+  assert.ok(owned.audit.rules_fired.includes('proposal_read:controls_untested'));
+  assert.equal(owned.classification, verdictFor('Agents draft consumer loan decisions and an underwriter approves each one.', { ...ALL_D, governance_risk: 'c' }).classification);
+});
+
+test('controls that are tested are not read as untested', () => {
+  for (const tested of [
+    'The controls have been tested, Dana can stop the agent and every action is logged and reversible.',
+    'Its limits are tested and a named person can stop it.',
+    'The model was tested on last year\'s tickets.',
+    'The agent has not yet been released to customers.',
+    'Testing of the controls is complete.',
+  ]) assert.deepEqual(readProposal(tested), [], tested);
 });
 
 test('a negated phrase is not read as a contradiction', () => {

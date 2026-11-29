@@ -27,6 +27,12 @@ export interface ProposalRule {
    * measures are still to come.
    */
   part?: keyof WorkArchitectureInput;
+  /**
+   * The phrase speaks only against the strongest answer to its question. On
+   * risk, only the best answer says the controls are tested, so "the controls
+   * have not been tested" agrees with an answer that names an owner and no test.
+   */
+  strongest_only?: true;
   pattern: RegExp;
 }
 
@@ -35,6 +41,8 @@ export interface ProposalFinding {
   question: AssessQuestionId;
   /** Set when the phrase speaks about one part of the work redesign only. */
   part?: keyof WorkArchitectureInput;
+  /** Set when the phrase speaks only against the strongest answer to its question. */
+  strongest_only?: true;
   /** The words as written in the proposal. */
   proposal_words: string;
   says: string;
@@ -44,6 +52,7 @@ const HUMAN = '(?:human|person|people|staff|manager|adviser|advisor|clinician|un
 const CHECK = '(?:review|reviews|reviewing|oversight|supervision|approval|approvals|sign[- ]off|checks?|checking|intervention|involvement|input)';
 const FIGURE = '(?:figures?|numbers?|savings?|returns?|business case|cost case|costs?|estimates?|roi|payback|benefits?)';
 const CHECKED = '(?:checked|reviewed|verified|validated|audited|confirmed|signed off)';
+const CONTROL = '(?:controls?|limits?|safeguards?|guardrails?|overrides?|kill switch|off switch|agent|assistant|model|system)';
 const SIGN_OFF = '(?:sign[- ]?off|review|check|validation|verification)';
 
 /**
@@ -56,6 +65,17 @@ export const PROPOSAL_RULES: ProposalRule[] = [
     rule: 'no_human_check', question: 'governance_risk',
     says: 'nobody checks or can override the AI',
     pattern: new RegExp(`\\b(?:without|with no|with zero|no) (?:any |a |further |manual )?(?:${HUMAN} )?(?:${CHECK})\\b|\\b(?:no|without a|without any) ${HUMAN}s? in the loop\\b|\\b(?:nobody|no one|no-one) (?:checks|reviews|approves|oversees|supervises|can override|can stop)\\b|\\b(?:unsupervised|unattended)\\b|\\bfully autonomous(?:ly)?\\b`, 'i'),
+  },
+  {
+    // Only the best answer on risk says the controls are tested, so this
+    // phrase counts against that answer and no other.
+    rule: 'controls_untested', question: 'governance_risk', strongest_only: true,
+    says: 'the controls have not been tested',
+    pattern: new RegExp([
+      `\\b(?:${CONTROL}) (?:has|have|is|are|was|were|remains?) (?:(?:not (?:yet )?(?:been )?|yet to be |still to be )(?:tested|trialled|trialed|proven|validated|verified)|untested|unproven)\\b`,
+      `\\b(?:testing|tests?|trials?|validation) of (?:the |its |our |these )?(?:${CONTROL}) (?:(?:is|are|remains?) )?(?:still to come|yet to (?:start|begin|happen|be done|take place)|not (?:yet )?(?:started|begun|done|complete|completed)|pending|outstanding)\\b`,
+      `\\buntested (?:${CONTROL})\\b`,
+    ].join('|'), 'i'),
   },
   {
     rule: 'return_untested', question: 'financial_return',
@@ -111,12 +131,12 @@ const NEGATED_BEFORE = /\b(?:not|never|no longer|cannot|can't|won't|nothing|n't)
 export function readProposal(proposal: string): ProposalFinding[] {
   const text = String(proposal ?? '').slice(0, 4000).replace(/\s+/g, ' ');
   const findings: ProposalFinding[] = [];
-  for (const { rule, question, says, pattern, part } of PROPOSAL_RULES) {
+  for (const { rule, question, says, pattern, part, strongest_only } of PROPOSAL_RULES) {
     const global = new RegExp(pattern.source, 'gi');
     for (const match of text.matchAll(global)) {
       const before = text.slice(Math.max(0, match.index! - 32), match.index!);
       if (NEGATED_BEFORE.test(before)) continue;
-      findings.push({ rule, question, ...(part ? { part } : {}), proposal_words: match[0].trim(), says });
+      findings.push({ rule, question, ...(part ? { part } : {}), ...(strongest_only ? { strongest_only } : {}), proposal_words: match[0].trim(), says });
       break;
     }
   }

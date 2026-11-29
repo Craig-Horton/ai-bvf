@@ -60,6 +60,21 @@ test('a quote that says finance has yet to check the figures does not carry a go
   assert.ok(verdict.audit.rules_fired.includes('cap:Fix(contradiction)'));
 });
 
+test('a quote that says the controls are still to be tested does not carry the answer that they are tested', () => {
+  const work = { quote: 'New workflow, team roles, override rights and team measures are designed.', source: 'Process design, 10 November 2026' };
+  const untested = { quote: 'A named supervisor approves every refund and can stop the agent. The controls have not yet been tested.', source: 'Control design, 11 November 2026' };
+  const evidence = { ...QUOTES, governance_risk: untested, work_architecture: work };
+  const best = { financial_return: 'c', governance_risk: 'd', strategic_alignment: 'c', change_enablement: 'c', work_architecture: 'd' } as const;
+  const verdict = assessInitiative({ ...base, answers: best, evidence }).verdict!;
+  assert.equal(verdict.classification, 'Fix');
+  assert.deepEqual(verdict.contradictions.map((item) => [item.id, item.rule, item.proposal_words, item.found_in]),
+    [['governance_risk', 'controls_untested', 'controls have not yet been tested', 'evidence']]);
+  // The answer that names an owner and claims no test agrees with the same quote.
+  const owned = assessInitiative({ ...base, answers: { ...best, governance_risk: 'c' }, evidence }).verdict!;
+  assert.deepEqual(owned.contradictions, []);
+  assert.ok(owned.audit.rules_fired.includes('evidence_read:controls_untested'));
+});
+
 test('the same answers give the same verdict whoever answered', () => {
   const byOwner = assessInitiative({ proposal: PROPOSAL, confirmed: true, answers: ANSWERS });
   const byAgent = assessInitiative({ ...base, answers: ANSWERS, evidence: QUOTES });
