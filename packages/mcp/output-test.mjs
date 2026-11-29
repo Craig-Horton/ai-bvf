@@ -270,6 +270,43 @@ test('MCP front door holds a best-answer verdict at Fix when the proposal contra
   });
 });
 
+test('MCP tells the assessment and the scorer apart, and an open question is not scored around', { timeout: 10000 }, async () => {
+  await withMcp(async (call, client) => {
+    const { tools } = await client.listTools();
+    const assess = tools.find((tool) => tool.name === 'assess_ai_initiative').description;
+    const score = tools.find((tool) => tool.name === 'score_initiative').description;
+    // Each opens with what only it does, and names the other as the thing it differs from.
+    assert.match(assess, /^The verdict on one AI proposal written in ordinary words/);
+    assert.match(score, /^The numbers for one AI initiative whose fields are already known/);
+    assert.match(assess.slice(0, 260), /Unlike score_initiative, it reads the proposal and asks, and it returns no score and no euro figure\./);
+    assert.match(score.slice(0, 330), /Unlike assess_ai_initiative, it reads no proposal and asks no question\./);
+    assert.match(score, /does not settle a question it still has open/);
+    assert.ok(!/front door|CALL THIS PROACTIVELY/.test(assess + score));
+
+    const proposal = 'We are a 400-person online retailer. We want a GenAI assistant to draft replies to customer service email.';
+    const open = await call('assess_ai_initiative', { proposal, confirmed: true });
+    assert.equal(open.status, 'not_enough_to_judge');
+    assert.ok(open.question, 'a question is still to be asked');
+    assert.match(open.scorer_note, /^score_initiative does not settle this\./);
+    const unknown = { financial_return: 'unknown', governance_risk: 'unknown', strategic_alignment: 'unknown', change_enablement: 'unknown', work_architecture: 'unknown' };
+    const stuck = await call('assess_ai_initiative', { proposal, confirmed: true, answers: unknown });
+    assert.equal(stuck.status, 'not_enough_to_judge');
+    assert.equal(stuck.question, undefined, 'every question has been put');
+    assert.equal(stuck.scorer_note, open.scorer_note);
+    assert.ok(!stuck.scorer_note.includes('—'));
+
+    // The note holds: the scorer with no pillar given never returns Accelerate, whatever the readiness.
+    for (const readiness of ['agile', 'traditional', 'siloed']) {
+      const estimated = await call('score_initiative', { industry: 'retail', revenue_eur: 60000000, function: 'cx', ai_tier: 'gen2', readiness });
+      assert.notEqual(estimated.classification, 'Accelerate');
+    }
+    const best = { financial_return: 'd', governance_risk: 'd', strategic_alignment: 'd', change_enablement: 'd', work_architecture: 'd' };
+    const judged = await call('assess_ai_initiative', { proposal, confirmed: true, answers: best });
+    assert.equal(judged.status, 'verdict');
+    assert.equal(judged.scorer_note, undefined, 'a verdict carries no note about the scorer');
+  });
+});
+
 test('MCP evidence mode lets an agent answer alone, only from what it can quote', { timeout: 10000 }, async () => {
   await withMcp(async (call, client) => {
     const proposal = 'We are a 400-person online retailer. We want an AI agent to answer first-line customer queries and issue refunds up to 50 euros on its own.';

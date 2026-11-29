@@ -762,8 +762,16 @@ function assess(input: AssessInitiativeInput, earlierVerdict?: Classification): 
     return value !== undefined && (id === 'governance_risk' ? value <= 40 : value >= 60);
   };
   // A phrase about one part of the work redesign counts only against an answer that claims that part.
-  const contradicted = (found: { question: AssessQuestionId; part?: keyof WorkArchitectureInput }): boolean =>
-    (found.part ? workAnswered && workInput?.[found.part] === true : favourable(found.question));
+  // A phrase that speaks only against the strongest answer counts once the answer is nearer the best than the next one down.
+  const strongest = (id: AssessQuestionId): boolean => {
+    if (id === 'work_architecture') return favourable(id);
+    const value = supplied[id];
+    const bar = (CHOICE_SCORES[id].c + CHOICE_SCORES[id].d) / 2;
+    return value !== undefined && (id === 'governance_risk' ? value <= bar : value >= bar);
+  };
+  const contradicted = (found: { question: AssessQuestionId; part?: keyof WorkArchitectureInput; strongest_only?: true }): boolean =>
+    (found.part ? workAnswered && workInput?.[found.part] === true
+      : found.strongest_only ? strongest(found.question) : favourable(found.question));
   const findings = readProposal(proposal);
   const contradictions: AssessContradiction[] = findings.filter(contradicted)
     .filter((found, index, all) => all.findIndex((other) => other.question === found.question) === index).map((found) => ({

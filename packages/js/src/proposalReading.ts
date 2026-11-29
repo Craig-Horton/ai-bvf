@@ -27,6 +27,12 @@ export interface ProposalRule {
    * measures are still to come.
    */
   part?: keyof WorkArchitectureInput;
+  /**
+   * The phrase speaks only against the strongest answer to its question. On
+   * risk, only the best answer says the controls are tested, so "the controls
+   * have not been tested" agrees with an answer that names an owner and no test.
+   */
+  strongest_only?: true;
   pattern: RegExp;
 }
 
@@ -35,6 +41,8 @@ export interface ProposalFinding {
   question: AssessQuestionId;
   /** Set when the phrase speaks about one part of the work redesign only. */
   part?: keyof WorkArchitectureInput;
+  /** Set when the phrase speaks only against the strongest answer to its question. */
+  strongest_only?: true;
   /** The words as written in the proposal. */
   proposal_words: string;
   says: string;
@@ -42,6 +50,10 @@ export interface ProposalFinding {
 
 const HUMAN = '(?:human|person|people|staff|manager|adviser|advisor|clinician|underwriter|agent|employee)';
 const CHECK = '(?:review|reviews|reviewing|oversight|supervision|approval|approvals|sign[- ]off|checks?|checking|intervention|involvement|input)';
+const FIGURE = '(?:figures?|numbers?|savings?|returns?|business case|cost case|costs?|estimates?|roi|payback|benefits?)';
+const CHECKED = '(?:checked|reviewed|verified|validated|audited|confirmed|signed off)';
+const CONTROL = '(?:controls?|limits?|safeguards?|guardrails?|overrides?|kill switch|off switch|agent|assistant|model|system)';
+const SIGN_OFF = '(?:sign[- ]?off|review|check|validation|verification)';
 
 /**
  * Each pattern is anchored on word boundaries and uses single optional
@@ -55,9 +67,34 @@ export const PROPOSAL_RULES: ProposalRule[] = [
     pattern: new RegExp(`\\b(?:without|with no|with zero|no) (?:any |a |further |manual )?(?:${HUMAN} )?(?:${CHECK})\\b|\\b(?:no|without a|without any) ${HUMAN}s? in the loop\\b|\\b(?:nobody|no one|no-one) (?:checks|reviews|approves|oversees|supervises|can override|can stop)\\b|\\b(?:unsupervised|unattended)\\b|\\bfully autonomous(?:ly)?\\b`, 'i'),
   },
   {
+    // Only the best answer on risk says the controls are tested, so this
+    // phrase counts against that answer and no other.
+    rule: 'controls_untested', question: 'governance_risk', strongest_only: true,
+    says: 'the controls have not been tested',
+    pattern: new RegExp([
+      `\\b(?:${CONTROL}) (?:has|have|is|are|was|were|remains?) (?:(?:not (?:yet )?(?:been )?|yet to be |still to be )(?:tested|trialled|trialed|proven|validated|verified)|untested|unproven)\\b`,
+      `\\b(?:testing|tests?|trials?|validation) of (?:the |its |our |these )?(?:${CONTROL}) (?:(?:is|are|remains?) )?(?:still to come|yet to (?:start|begin|happen|be done|take place)|not (?:yet )?(?:started|begun|done|complete|completed)|pending|outstanding)\\b`,
+      `\\buntested (?:${CONTROL})\\b`,
+    ].join('|'), 'i'),
+  },
+  {
     rule: 'return_untested', question: 'financial_return',
     says: 'the cost and return have not been worked out',
     pattern: /\b(?:no|without a|without any) (?:business case|cost estimate|budget)\b|\b(?:roi|return|payback|savings?|costs?|benefits?) (?:is|are|remains?|still )?(?: ?(?:unknown|unclear|unproven|untested|uncertain|not yet known|not known|to be confirmed|tbc))\b|\b(?:have|has)(?: not|n't) (?:yet )?(?:costed|priced|measured|quantified|worked out the)\b|\bnot (?:yet )?(?:costed|quantified)\b|\b(?:do not|don't|does not|doesn't) (?:yet )?know (?:what|how much) it (?:will )?(?:costs?|saves?|returns?)\b/i,
+  },
+  {
+    // A figure can be written down and still be nobody's checked figure. The
+    // subject is always finance or the figure itself, so "finance has checked
+    // the saving" and "the cost case is checked by finance" do not match.
+    rule: 'return_unchecked', question: 'financial_return',
+    says: 'the figures have not been checked',
+    pattern: new RegExp([
+      `\\b(?:finance|the cfo|the (?:financial )?controllers?)(?: team| department| function)? (?:(?:has|have) (?:yet to|not yet|not|still to)|(?:has|have)n['’]t(?: yet)?) (?:check(?:ed)?|review(?:ed)?|verif(?:y|ied)|validated?|audit(?:ed)?|confirm(?:ed)?|sign(?:ed)? (?:it |them |this |these |that )?off)\\b`,
+      `\\b(?:${FIGURE}) (?:has|have|is|are|was|were|remains?) (?:(?:not (?:yet )?(?:been )?|yet to be |still to be )(?:${CHECKED})|un(?:checked|verified|audited|confirmed|validated))\\b`,
+      `\\bunaudited\\b|\\b(?:unverified|unchecked|unvalidated) (?:${FIGURE}|results?|claims?)\\b`,
+      `\\b(?:finance|cfo|controller)(?:['’]s)? (?:${SIGN_OFF}) (?:is |remains |is still |still )?(?:pending|outstanding|awaited|to come|not yet (?:given|done|complete|completed))\\b`,
+      `\\b(?:pending|awaiting|subject to|waiting (?:on|for)) (?:a |the )?(?:finance|cfo|controller)(?:['’]s)? (?:${SIGN_OFF})\\b`,
+    ].join('|'), 'i'),
   },
   {
     rule: 'no_named_result', question: 'strategic_alignment',
@@ -94,12 +131,12 @@ const NEGATED_BEFORE = /\b(?:not|never|no longer|cannot|can't|won't|nothing|n't)
 export function readProposal(proposal: string): ProposalFinding[] {
   const text = String(proposal ?? '').slice(0, 4000).replace(/\s+/g, ' ');
   const findings: ProposalFinding[] = [];
-  for (const { rule, question, says, pattern, part } of PROPOSAL_RULES) {
+  for (const { rule, question, says, pattern, part, strongest_only } of PROPOSAL_RULES) {
     const global = new RegExp(pattern.source, 'gi');
     for (const match of text.matchAll(global)) {
       const before = text.slice(Math.max(0, match.index! - 32), match.index!);
       if (NEGATED_BEFORE.test(before)) continue;
-      findings.push({ rule, question, ...(part ? { part } : {}), proposal_words: match[0].trim(), says });
+      findings.push({ rule, question, ...(part ? { part } : {}), ...(strongest_only ? { strongest_only } : {}), proposal_words: match[0].trim(), says });
       break;
     }
   }

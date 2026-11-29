@@ -2,6 +2,22 @@
 
 All notable changes to `aibvf-mcp`, `@aibvf/core`, `aibvf-check`, and `aibvf`, in reverse chronological order.
 
+## 0.25.2 (aibvf-mcp), 0.20.2 (@aibvf/core), 29 November 2026
+
+Fixed: a figure that nobody has checked no longer carries a go-ahead. In a live test on 25 November the quote "The pilot cost 180,000 euros to run and saved 410,000 euros a year in support hours. Finance has yet to check these figures." was accepted as proof of return and reached Accelerate. The engine now reads these words in the proposal and in every quote given for the return: finance has yet to check, has not checked or has not signed off; figures that are unverified, unaudited or not yet reviewed; a finance sign-off that is pending.
+
+Against a favourable answer on return, the verdict is held at Fix. The words are quoted beside the answer and the owner settles which is true. The rule is `return_unchecked`, it is published with the others in `proposalReading.ts`, and the audit records it. A figure that finance has checked or signed off is read as before.
+
+Fixed: controls that are still to be tested no longer carry the answer that they are tested. A quote such as "A named supervisor can stop the agent. The controls have not yet been tested." was accepted for the best answer on risk and reached Accelerate. The engine now reads untested controls, limits, safeguards and overrides, and an agent or model not yet tested, in the proposal and in every quote given for risk. The rule is `controls_untested`.
+
+Only the best answer on risk says the controls are tested, so the phrase counts against that answer alone. An answer that names an owner who can override, and claims no test, agrees with the same words and is left as it is.
+
+Changed: `assess_ai_initiative` and `score_initiative` each open with what only that tool does. The first gives the verdict on a proposal in ordinary words, from at most five plain questions, with no score and no euro figure. The second gives the numbers for an initiative whose fields are already known: it reads no proposal and asks no question. Both descriptions said they return Accelerate, Fix or Stop, and a directory review of the tool definitions on 28 November marked that as the one place two tools could be confused.
+
+Added: `scorer_note` on every `not_enough_to_judge` result from the connector. It says that `score_initiative` does not settle an open question: it asks nothing, estimates every pillar left out, and a fully estimated score never returns Accelerate. A contract test holds the note to that claim.
+
+Scope: no threshold changes. A verdict moves from Accelerate to Fix only where the proposal or a quote says the figures are unchecked, or says the controls are untested beside the answer that they are tested. Every existing output field stays. The 13-tool catalogue, `aibvf` 0.3.0 and `aibvf-check` 0.1.1 are unchanged.
+
 ## 0.25.1 (aibvf-mcp), 0.20.1 (@aibvf/core), 28 November 2026
 
 Fixed: quoted passages are kept whole up to 2,000 characters. The engine previously cut them at 400 characters before reading them, which could remove a qualification and allow Accelerate. The brief link now carries the same complete passages. Overlong quotes count as not known; the engine never chooses which part to discard.
