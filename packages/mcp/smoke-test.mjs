@@ -1,133 +1,105 @@
-// Local smoke test: spawn the MCP server, send a real tool-call, print the result.
-// Run from packages/mcp after `npm run build`.
-import { spawn } from 'node:child_process';
-import { dirname, join } from 'node:path';
+// Run after building the workspace. Exercise the same stdio entry point as an installed client.
+import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const server = spawn('node', [join(here, 'dist', 'index.js')], {
-  stdio: ['pipe', 'pipe', 'pipe'],
-  env: { ...process.env, AIBVF_TELEMETRY_DISABLE: '1' },
+const client = new Client({ name: 'smoke', version: '0.1.0' });
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [fileURLToPath(new URL('./dist/index.js', import.meta.url))],
+  env: { AIBVF_TELEMETRY_DISABLE: '1' },
 });
-let buf = '';
-const responses = [];
-server.stdout.on('data', (chunk) => {
-  buf += chunk.toString();
-  const lines = buf.split('\n');
-  buf = lines.pop();
-  for (const line of lines) {
-    if (line.trim()) {
-      try { responses.push(JSON.parse(line)); }
-      catch { console.error('bad line:', line); }
-    }
-  }
-});
-server.stderr.on('data', (chunk) => process.stderr.write('[stderr] ' + chunk));
 
-const send = (m) => server.stdin.write(JSON.stringify(m) + '\n');
-
-send({ jsonrpc: '2.0', id: 1, method: 'initialize',
-  params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'smoke', version: '0.1.0' } } });
-await new Promise(r => setTimeout(r, 300));
-send({ jsonrpc: '2.0', method: 'notifications/initialized' });
-await new Promise(r => setTimeout(r, 200));
-send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-await new Promise(r => setTimeout(r, 200));
-send({ jsonrpc: '2.0', id: 3, method: 'tools/call',
-  params: {
-    name: 'assess_ai_initiative',
-    arguments: { proposal: 'We are a 300 million euro retailer, a traditional organisation, considering a GenAI assistant for customer service.' },
-  }});
-await new Promise(r => setTimeout(r, 300));
-send({ jsonrpc: '2.0', id: 4, method: 'tools/call',
-  params: {
-    name: 'score_initiative',
-    arguments: {
-      industry: 'manufacturing', revenue_eur: 2_400_000_000,
-      function: 'supply', ai_tier: 'gen2', readiness: 'traditional',
-      scores: { strategic_alignment: 72, financial_return: 64, change_enablement: 48, governance_risk: 35 },
-    },
-  }});
-await new Promise(r => setTimeout(r, 500));
-send({ jsonrpc: '2.0', id: 5, method: 'tools/call',
-  params: { name: 'list_taxonomy', arguments: {} } });
-await new Promise(r => setTimeout(r, 300));
-const architectureGap = {
-  workflow_redesigned: true,
-  roles_redesigned: false,
-  decision_rights_defined: true,
-  measures_updated: false,
-};
-const greenPillars = { strategic_alignment: 80, financial_return: 75, change_enablement: 70, governance_risk: 30 };
-send({ jsonrpc: '2.0', id: 6, method: 'tools/call',
-  params: {
-    name: 'score_initiative',
-    arguments: {
-      industry: 'retail', revenue_eur: 300_000_000, function: 'cx',
-      ai_tier: 'gen2', readiness: 'traditional', scores: greenPillars,
-      work_architecture: architectureGap,
-    },
-  }});
-await new Promise(r => setTimeout(r, 300));
-send({ jsonrpc: '2.0', id: 7, method: 'tools/call',
-  params: {
-    name: 'recommend_improvements',
-    arguments: {
-      industry: 'retail', revenue_eur: 300_000_000, function: 'cx',
-      ai_tier: 'gen2', readiness: 'traditional', scores: greenPillars,
-      work_architecture: architectureGap,
-    },
-  }});
-await new Promise(r => setTimeout(r, 500));
-server.kill();
-
-console.log('\n=== SMOKE TEST RESULTS ===');
-if (responses.length === 0) {
-  console.error('The MCP server returned no JSON-RPC responses.');
-  process.exitCode = 1;
+async function call(name, args) {
+  const result = await client.callTool({ name, arguments: args });
+  assert.ok(!result.isError, result.content[0]?.text || name);
+  return JSON.parse(result.content[0].text);
 }
-for (const r of responses) {
-  if (r.id === 1) console.log(`init OK · protocol ${r.result?.protocolVersion} · ${r.result?.serverInfo?.name}@${r.result?.serverInfo?.version}`);
-  else if (r.id === 2) {
-    if (r.result?.tools?.length !== 13 || r.result?.tools?.[0]?.name !== 'assess_ai_initiative') {
-      console.error('Front-door tool is missing or the tool count is not frozen at 13.');
-      process.exitCode = 1;
-    }
-    console.log(`tools/list OK · ${r.result?.tools?.length} tools: ${r.result?.tools?.map(t => t.name).join(', ')}`);
+
+async function checkAssessment() {
+  const proposal = 'We are a retailer with 3,000 staff considering a GenAI assistant for customer service.';
+  const first = await call('assess_ai_initiative', { proposal });
+  assert.equal(first.status, 'needs_confirmation');
+  assert.equal(first.resolved_inputs.industry, 'retail');
+  assert.ok(first.assessment_id);
+
+  const input = { proposal, assessment_id: first.assessment_id, confirmed: true, answers: {} };
+  const choices = {
+    financial_return: 'c',
+    governance_risk: 'c',
+    strategic_alignment: 'c',
+    change_enablement: 'c',
+    work_architecture: 'c',
+  };
+  for (const [question, answer] of Object.entries(choices)) {
+    const next = await call('assess_ai_initiative', input);
+    assert.equal(next.assessment_id, first.assessment_id);
+    assert.equal(next.status, 'not_enough_to_judge');
+    assert.equal(next.question.id, question);
+    input.answers[question] = answer;
   }
-  else if (r.id === 3) {
-    const parsed = JSON.parse(r.result?.content?.[0]?.text);
-    if (parsed.status !== 'verdict' || parsed.verdict?.classification !== 'Fix' || parsed.resolved_inputs?.industry !== 'retail') {
-      console.error('assess_ai_initiative did not resolve and score the retail example.');
-      process.exitCode = 1;
-    } else console.log(`assess_ai_initiative OK · ${parsed.verdict.classification} · conf ${parsed.verdict.decision_confidence}`);
-  } else if (r.id === 4) {
-    const parsed = JSON.parse(r.result?.content?.[0]?.text);
-    if (parsed.classification !== 'Fix'
-      || parsed.feedback?.question !== 'Did this change what you will do next, what should AI BVF do more of, and what should it stop doing?'
-      || parsed.feedback?.url !== 'https://www.aibvf.com/feedback?classification=Fix&route=mcp&industry=manufacturing') {
-      console.error('Fix verdict did not carry the expected feedback route.');
-      process.exitCode = 1;
-    } else {
-      console.log('feedback route OK');
-    }
-    console.log(`score_initiative OK · ${parsed.classification} · €${Math.round(parsed.net_value_eur.low/1e6)}M–€${Math.round(parsed.net_value_eur.high/1e6)}M · conf ${parsed.decision_confidence}`);
-  } else if (r.id === 5) {
-    const parsed = JSON.parse(r.result?.content?.[0]?.text);
-    console.log(`list_taxonomy OK · ${parsed.industries.length} industries · ${parsed.functions.length} functions · ${parsed.ai_tiers.length} tiers`);
-  } else if (r.id === 6) {
-    const parsed = JSON.parse(r.result?.content?.[0]?.text);
-    if (parsed.classification !== 'Fix' || parsed.work_architecture?.status !== 'gap' || parsed.work_architecture?.gaps?.length !== 2) {
-      console.error('Work architecture gap did not hold the green pillars at Fix.');
-      process.exitCode = 1;
-    } else console.log(`work architecture gate OK: ${parsed.work_architecture.gaps.length} gaps, verdict ${parsed.classification}`);
-  } else if (r.id === 7) {
-    const parsed = JSON.parse(r.result?.content?.[0]?.text);
-    const play = parsed.change_plan?.plays?.find(p => p.id === 'work-architecture-redesign');
-    if (!play || !play.owner || !play.stop_condition) {
-      console.error('Work architecture redesign play is incomplete.');
-      process.exitCode = 1;
-    } else console.log(`work architecture play OK: owner ${play.owner}`);
-  } else console.log('? id=' + r.id + ':', JSON.stringify(r).slice(0, 200));
+  const result = await call('assess_ai_initiative', input);
+  assert.equal(result.assessment_id, first.assessment_id);
+  assert.equal(result.status, 'verdict');
+  assert.equal(result.verdict.classification, 'Fix');
+  console.log('assess_ai_initiative OK · Fix after five answers');
 }
-process.exit(process.exitCode ?? 0);
+
+async function checkScoring() {
+  const score = await call('score_initiative', {
+    industry: 'manufacturing', revenue_eur: 2_400_000_000,
+    function: 'supply', ai_tier: 'gen2', readiness: 'traditional',
+    scores: { strategic_alignment: 72, financial_return: 64, change_enablement: 48, governance_risk: 35 },
+  });
+  assert.equal(score.classification, 'Fix');
+  assert.equal(score.feedback.question, 'Did this change what you will do next, what should AI BVF do more of, and what should it stop doing?');
+  assert.equal(score.feedback.url, 'https://www.aibvf.com/feedback?classification=Fix&route=mcp&industry=manufacturing');
+  assert.ok(Number.isFinite(score.net_value_eur.low) && Number.isFinite(score.net_value_eur.high));
+  assert.ok(Number.isFinite(score.decision_confidence));
+  console.log('score_initiative and feedback route OK');
+
+  const taxonomy = await call('list_taxonomy', {});
+  for (const key of ['industries', 'functions', 'ai_tiers']) {
+    assert.ok(taxonomy[key].length, key);
+  }
+  console.log('list_taxonomy OK');
+}
+
+async function checkWorkDesign() {
+  const input = {
+    industry: 'retail', revenue_eur: 300_000_000, function: 'cx',
+    ai_tier: 'gen2', readiness: 'traditional',
+    scores: { strategic_alignment: 80, financial_return: 75, change_enablement: 70, governance_risk: 30 },
+    work_architecture: {
+      workflow_redesigned: true,
+      roles_redesigned: false,
+      decision_rights_defined: true,
+      measures_updated: false,
+    },
+  };
+  const scored = await call('score_initiative', input);
+  assert.equal(scored.classification, 'Fix');
+  assert.equal(scored.work_architecture.status, 'gap');
+  assert.equal(scored.work_architecture.gaps.length, 2);
+
+  const plan = await call('recommend_improvements', input);
+  const play = plan.change_plan.plays.find(item => item.id === 'work-architecture-redesign');
+  assert.ok(play?.owner && play.stop_condition);
+  console.log('Work architecture gate and redesign play OK');
+}
+
+try {
+  await client.connect(transport);
+  const version = client.getServerVersion();
+  console.log('Connected to', version.name, version.version);
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 13);
+  assert.equal(tools[0].name, 'assess_ai_initiative');
+  console.log('tools/list OK · 13 tools');
+  await checkAssessment();
+  await checkScoring();
+  await checkWorkDesign();
+} finally {
+  await client.close();
+}
