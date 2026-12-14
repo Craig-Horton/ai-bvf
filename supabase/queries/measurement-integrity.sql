@@ -47,6 +47,11 @@ stops as (
 mcps as (
  select reporting_cohort,entry_route,count(*) filter(where tool_name='server_connect') as connections,
  count(*) filter(where tool_name<>'server_connect') as tool_calls,
+ count(*) filter(where tool_name='assess_ai_initiative') as guided_calls,
+ count(*) filter(where tool_name='assess_ai_initiative' and outcome='refused') as guided_refusals,
+ count(*) filter(where tool_name='assess_ai_initiative' and outcome='error') as guided_errors,
+ count(*) filter(where tool_name='assess_ai_initiative' and assessment_stage='verdict') as guided_verdict_calls,
+ count(distinct assessment_hash) filter(where tool_name='assess_ai_initiative' and assessment_stage='verdict') as guided_assessments_with_verdict,
  count(distinct install_hash) as installation_ids,
  count(distinct install_hash) filter(where tool_name<>'server_connect') as tool_using_ids,
  count(*) filter(where assessment_stage='verdict') as verdict_calls,
@@ -86,6 +91,26 @@ retention as (
 select p.*,
  'Internal and automated traffic is separate. public_unverified is not proof of a human; unknown is legacy/unclassified. Browser or installation IDs are not people. No fingerprints or cross-device matching.' as interpretation,
  (select jsonb_agg(to_jsonb(s)) from web_summary s) as web_by_cohort,
+ -- The review page also emits start_page_viewed. Keep the routes separate.
+ (select jsonb_agg(to_jsonb(s)) from (
+   select reporting_cohort,entry_route,
+     count(*) filter(where event_name='start_page_viewed') as page_views,
+     count(*) filter(where event_name='assessment_started') as starts,
+     count(*) filter(where event_name='verdict_returned') as verdicts
+   from w,p where observed_at>=p.report_start
+     and event_name in ('start_page_viewed','assessment_started','verdict_returned')
+   group by reporting_cohort,entry_route
+ ) s) as guided_web_by_route,
+ -- A run can cover several initiatives. Count its events even without an assessment ID.
+ (select coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb) from (
+   select reporting_cohort,entry_route,
+     count(*) filter(where event_name='agent_run_started') as started,
+     count(*) filter(where event_name='agent_run_finished') as finished,
+     count(*) filter(where event_name='agent_run_failed') as failed
+   from w,p where observed_at>=p.report_start
+     and event_name in ('agent_run_started','agent_run_finished','agent_run_failed')
+   group by reporting_cohort,entry_route
+ ) s) as agent_runs_by_route,
  (select jsonb_agg(to_jsonb(s)) from stops s) as web_last_recorded_steps,
  (select jsonb_agg(to_jsonb(s)) from (
    select reporting_cohort,question_key,

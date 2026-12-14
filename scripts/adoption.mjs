@@ -43,6 +43,25 @@ async function npmDownloads(pkg, period) {
   return { downloads: d.downloads, start: d.start, end: d.end };
 }
 
+// Compare the dates npm reported, even when today's data is delayed.
+async function precedingWeek(pkg, week) {
+  if (!week) return null;
+  const day = 86_400_000;
+  const first = Date.parse(week.start);
+  if (Date.parse(week.end) - first !== 6 * day) {
+    unavailable.set(`npm:${pkg}:comparison`, 'expected a seven-day reporting window');
+    return null;
+  }
+  const start = new Date(first - 7 * day).toISOString().slice(0, 10);
+  const end = new Date(first - day).toISOString().slice(0, 10);
+  const previous = await npmDownloads(pkg, `${start}:${end}`);
+  if (previous && (previous.start !== start || previous.end !== end)) {
+    unavailable.set(`npm:${pkg}:comparison`, 'previous reporting dates did not match');
+    return null;
+  }
+  return previous;
+}
+
 async function githubStats(repo) {
   const d = await json(`https://api.github.com/repos/${repo}`);
   if (!d) return null;
@@ -99,6 +118,8 @@ const [jsD, jsW, jsM, mcpD, mcpW, mcpM, ckD, ckW, ckM, py, gh, skill] = await Pr
 const sum = (...points) => points.every((p) => p && p.start === points[0].start && p.end === points[0].end)
   ? points.reduce((total, point) => total + point.downloads, 0) : null;
 const [npmD, npmW, npmM] = [sum(jsD, mcpD, ckD), sum(jsW, mcpW, ckW), sum(jsM, mcpM, ckM)];
+const weekly = [[JS_PKG, jsW], [MCP_PKG, mcpW], [CHECK_PKG, ckW]];
+const previous = await Promise.all(weekly.map(([pkg, week]) => precedingWeek(pkg, week)));
 
 const line = '─'.repeat(56);
 console.log('\nAI BVF · package download snapshot · ' + requestedAt);
@@ -121,6 +142,18 @@ for (const [label, points] of [
   console.log(`  ${label}: ${windows.join('; ') || 'unavailable'}${points.some((p) => !p) ? ' (incomplete)' : ''}`);
 }
 console.log(line);
+console.log('npm change from the preceding seven days');
+for (const [index, [pkg, week]] of weekly.entries()) {
+  const prior = previous[index];
+  if (!prior) {
+    console.log(`  ${pkg}: n/a`);
+    continue;
+  }
+  const delta = week.downloads - prior.downloads;
+  const percent = prior.downloads ? ` (${(100 * delta / prior.downloads).toFixed(1)}%)` : '';
+  console.log(`  ${pkg}: ${prior.downloads} (${prior.start} to ${prior.end}) to ${week.downloads} (${week.start} to ${week.end})${percent}`);
+}
+console.log(line);
 console.log('PyPI downloads          day     week    month');
 console.log(`  aibvf             ${pad(py?.last_day)}  ${pad(py?.last_week)}  ${pad(py?.last_month)}`);
 console.log('PyPI periods are provider-defined recent windows; exact dates are not supplied.');
@@ -139,7 +172,7 @@ if (gh) {
 console.log(line);
 if (skill) {
   console.log('Agent skill (aibvf-agent.zip from GitHub releases)');
-  console.log(`  all releases: ${skill.total}`);
+  console.log(`  cumulative across returned releases: ${skill.total}`);
   console.log(`  latest:       ${skill.latest ? `${skill.latest.downloads} (${skill.latest.tag})` : 'not attached yet'}`);
   console.log('  Raw downloads from the repository itself are not counted.');
 } else {
